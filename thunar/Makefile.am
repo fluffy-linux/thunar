@@ -243,8 +243,6 @@ thunar_LDADD =								\
 	$(EXO_LIBS)							\
 	$(GIO_LIBS)							\
 	$(GTHREAD_LIBS)							\
-	$(GUDEV_LIBS)							\
-	$(LIBNOTIFY_LIBS)						\
 	$(LIBSM_LIBS)							\
 	$(LIBXFCE4UI_LIBS)						\
 	$(LIBXFCE4UTIL_LIBS)						\

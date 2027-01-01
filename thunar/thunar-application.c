@@ -43,6 +43,7 @@
 #include <stdlib.h>
 
 #ifdef HAVE_GUDEV
+#include <dlfcn.h>
 #include <gudev/gudev.h>
 #endif
 
@@ -69,6 +70,17 @@
 #include <libxfce4ui/libxfce4ui.h>
 
 #define ACCEL_MAP_PATH "Thunar/accels.scm"
+
+#ifdef HAVE_GUDEV
+/* thunar-volman is told of new devices by libgudev, which it needs itself:
+ * without it, nobody asks. */
+#define GUDEV_SONAME "libgudev-1.0.so.0"
+THUNAR_DLOPEN_NOTE ("gudev", "New devices, for thunar-volman", GUDEV_SONAME)
+
+static __typeof__ (g_udev_client_new)                     *p_g_udev_client_new;
+static __typeof__ (g_udev_device_get_sysfs_path)          *p_g_udev_device_get_sysfs_path;
+static __typeof__ (g_udev_device_get_property_as_boolean) *p_g_udev_device_get_property_as_boolean;
+#endif
 
 
 
@@ -399,19 +411,29 @@ thunar_application_startup (GApplication *gapp)
 
 #ifdef HAVE_GUDEV
   static const gchar *subsystems[] = { "block", "input", "usb", NULL };
+  void               *gudev;
 #endif
 
   /* initialize the application */
   application->preferences = thunar_preferences_get ();
 
 #ifdef HAVE_GUDEV
-  /* establish connection with udev */
-  application->udev_client = g_udev_client_new (subsystems);
+  gudev = dlopen (GUDEV_SONAME, RTLD_NOW);
+  if (gudev != NULL
+      && (p_g_udev_client_new = dlsym (gudev, "g_udev_client_new")) != NULL
+      && (p_g_udev_device_get_sysfs_path = dlsym (gudev, "g_udev_device_get_sysfs_path")) != NULL
+      && (p_g_udev_device_get_property_as_boolean = dlsym (gudev, "g_udev_device_get_property_as_boolean")) != NULL)
+    {
+      /* establish connection with udev */
+      application->udev_client = p_g_udev_client_new (subsystems);
 
-  /* connect to the client in order to be notified when devices are plugged in
-   * or disconnected from the computer */
-  g_signal_connect (application->udev_client, "uevent",
-                    G_CALLBACK (thunar_application_uevent), application);
+      /* connect to the client in order to be notified when devices are plugged in
+       * or disconnected from the computer */
+      g_signal_connect (application->udev_client, "uevent",
+                        G_CALLBACK (thunar_application_uevent), application);
+    }
+  else
+    g_debug ("New devices are not handled: %s", dlerror ());
 #endif
 
   thunar_application_dbus_init (application);
@@ -460,7 +482,7 @@ thunar_application_shutdown (GApplication *gapp)
   g_slist_free_full (application->volman_udis, g_free);
 
   /* disconnect from the udev client */
-  g_object_unref (application->udev_client);
+  g_clear_object (&application->udev_client);
 #endif
 
   /* drop any running "show dialogs" timer */
@@ -1055,18 +1077,16 @@ thunar_application_uevent (GUdevClient       *client,
   gboolean     has_media = FALSE;
   GSList      *lp;
 
-  _thunar_return_if_fail (G_UDEV_IS_CLIENT (client));
   _thunar_return_if_fail (action != NULL && *action != '\0');
-  _thunar_return_if_fail (G_UDEV_IS_DEVICE (device));
   _thunar_return_if_fail (THUNAR_IS_APPLICATION (application));
   _thunar_return_if_fail (client == application->udev_client);
 
   /* determine the sysfs path of the device */
-  sysfs_path = g_udev_device_get_sysfs_path (device);
+  sysfs_path = p_g_udev_device_get_sysfs_path (device);
 
   /* check if the device is a CD drive */
-  is_cdrom = g_udev_device_get_property_as_boolean (device, "ID_CDROM");
-  has_media = g_udev_device_get_property_as_boolean (device, "ID_CDROM_MEDIA");
+  is_cdrom = p_g_udev_device_get_property_as_boolean (device, "ID_CDROM");
+  has_media = p_g_udev_device_get_property_as_boolean (device, "ID_CDROM_MEDIA");
 
   /* distinguish between "add", "change" and "remove" actions, ignore "move" */
   if (g_strcmp0 (action, "add") == 0

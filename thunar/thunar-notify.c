@@ -23,6 +23,7 @@
 #endif
 
 #ifdef HAVE_LIBNOTIFY
+#include <dlfcn.h>
 #include <libnotify/notify.h>
 #endif
 
@@ -35,6 +36,20 @@
 
 
 #ifdef HAVE_LIBNOTIFY
+/* Opened at the first message: without it, there are none. */
+#define LIBNOTIFY_SONAME "libnotify.so.4"
+THUNAR_DLOPEN_NOTE ("libnotify", "Messages while a device is written or ejected", LIBNOTIFY_SONAME)
+
+static __typeof__ (notify_init)                     *p_notify_init;
+static __typeof__ (notify_is_initted)               *p_notify_is_initted;
+static __typeof__ (notify_uninit)                   *p_notify_uninit;
+static __typeof__ (notify_get_server_info)          *p_notify_get_server_info;
+static __typeof__ (notify_notification_new)         *p_notify_notification_new;
+static __typeof__ (notify_notification_set_timeout) *p_notify_notification_set_timeout;
+static __typeof__ (notify_notification_set_urgency) *p_notify_notification_set_urgency;
+static __typeof__ (notify_notification_show)        *p_notify_notification_show;
+static __typeof__ (notify_notification_update)      *p_notify_notification_update;
+
 static gboolean thunar_notify_initted = FALSE;
 
 static gboolean
@@ -54,19 +69,49 @@ thunar_notify_undo_or_redo (ThunarJobOperation *operation,
 
 
 static gboolean
+thunar_notify_load (void)
+{
+  static gboolean tried = FALSE, loaded = FALSE;
+
+  if (!tried)
+    {
+      void *library = dlopen (LIBNOTIFY_SONAME, RTLD_NOW);
+
+      loaded = library != NULL
+               && (p_notify_init = dlsym (library, "notify_init")) != NULL
+               && (p_notify_is_initted = dlsym (library, "notify_is_initted")) != NULL
+               && (p_notify_uninit = dlsym (library, "notify_uninit")) != NULL
+               && (p_notify_get_server_info = dlsym (library, "notify_get_server_info")) != NULL
+               && (p_notify_notification_new = dlsym (library, "notify_notification_new")) != NULL
+               && (p_notify_notification_set_timeout = dlsym (library, "notify_notification_set_timeout")) != NULL
+               && (p_notify_notification_set_urgency = dlsym (library, "notify_notification_set_urgency")) != NULL
+               && (p_notify_notification_show = dlsym (library, "notify_notification_show")) != NULL
+               && (p_notify_notification_update = dlsym (library, "notify_notification_update")) != NULL;
+      if (!loaded)
+        g_debug ("No notifications: %s", dlerror ());
+      tried = TRUE;
+    }
+
+  return loaded;
+}
+
+
+
+static gboolean
 thunar_notify_init (void)
 {
   gchar *spec_version = NULL;
 
   if (!thunar_notify_initted
-      && notify_init (PACKAGE_NAME))
+      && thunar_notify_load ()
+      && p_notify_init (PACKAGE_NAME))
     {
       /* we do this to work around bugs in libnotify < 0.6.0. Older
        * versions crash in notify_uninit() when no notifications are
        * displayed before. These versions also segfault when the
        * ret_spec_version parameter of notify_get_server_info is
        * NULL... */
-      notify_get_server_info (NULL, NULL, NULL, &spec_version);
+      p_notify_get_server_info (NULL, NULL, NULL, &spec_version);
       g_free (spec_version);
 
       thunar_notify_initted = TRUE;
@@ -123,19 +168,11 @@ thunar_notify_show (ThunarDevice *device,
   icon_name = thunar_get_device_icon (device);
 
   /* create notification */
-#ifdef NOTIFY_CHECK_VERSION
-#if NOTIFY_CHECK_VERSION(0, 7, 0)
-  notification = notify_notification_new (summary, message, icon_name);
-#else
-  notification = notify_notification_new (summary, message, icon_name, NULL);
-#endif
-#else
-  notification = notify_notification_new (summary, message, icon_name, NULL);
-#endif
+  notification = p_notify_notification_new (summary, message, icon_name);
 
-  notify_notification_set_urgency (notification, NOTIFY_URGENCY_CRITICAL);
-  notify_notification_set_timeout (notification, NOTIFY_EXPIRES_NEVER);
-  notify_notification_show (notification, NULL);
+  p_notify_notification_set_urgency (notification, NOTIFY_URGENCY_CRITICAL);
+  p_notify_notification_set_timeout (notification, NOTIFY_EXPIRES_NEVER);
+  p_notify_notification_show (notification, NULL);
 
   /* attach to object for finalize */
   g_object_set_data_full (G_OBJECT (device), I_ ("thunar-notification"),
@@ -203,19 +240,11 @@ thunar_notify_undo_or_redo (ThunarJobOperation *operation,
 
 
     /* create notification */
-#ifdef NOTIFY_CHECK_VERSION
-#if NOTIFY_CHECK_VERSION(0, 7, 0)
-  notification = notify_notification_new (summary, message, icon_name);
-#else
-  notification = notify_notification_new (summary, message, icon_name, NULL);
-#endif
-#else
-  notification = notify_notification_new (summary, message, icon_name, NULL);
-#endif
+  notification = p_notify_notification_new (summary, message, icon_name);
 
-  notify_notification_set_urgency (notification, NOTIFY_URGENCY_LOW);
-  notify_notification_set_timeout (notification, NOTIFY_EXPIRES_DEFAULT);
-  notify_notification_show (notification, NULL);
+  p_notify_notification_set_urgency (notification, NOTIFY_URGENCY_LOW);
+  p_notify_notification_set_timeout (notification, NOTIFY_EXPIRES_DEFAULT);
+  p_notify_notification_show (notification, NULL);
 
   g_free (summary);
   g_free (message);
@@ -252,9 +281,9 @@ thunar_notify_progress (ThunarDevice *device,
           summary = g_strndup (message, endln - message);
           body = endln + 1;
         }
-      notify_notification_update (notification, summary, body, icon_name);
+      p_notify_notification_update (notification, summary, body, icon_name);
 
-      notify_notification_show (notification, NULL);
+      p_notify_notification_show (notification, NULL);
 
       g_free (summary);
       g_free (icon_name);
@@ -356,9 +385,9 @@ thunar_notify_finish (ThunarDevice *device)
   notification = g_object_get_data (G_OBJECT (device), I_ ("thunar-notification"));
   if (notification != NULL)
     {
-      notify_notification_set_urgency (notification, NOTIFY_URGENCY_NORMAL);
-      notify_notification_set_timeout (notification, 5000);
-      notify_notification_show (notification, NULL);
+      p_notify_notification_set_urgency (notification, NOTIFY_URGENCY_NORMAL);
+      p_notify_notification_set_timeout (notification, 5000);
+      p_notify_notification_show (notification, NULL);
 
       g_object_set_data (G_OBJECT (device), I_ ("thunar-notification"), NULL);
     }
@@ -392,7 +421,7 @@ thunar_notify_uninit (void)
 {
 #ifdef HAVE_LIBNOTIFY
   if (thunar_notify_initted
-      && notify_is_initted ())
-    notify_uninit ();
+      && p_notify_is_initted ())
+    p_notify_uninit ();
 #endif
 }

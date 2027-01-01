@@ -75,6 +75,26 @@ G_STMT_START{                                                 \
 }G_STMT_END
 #endif
 
+/* A library that is opened when it is wanted, in an ELF note, so that what
+ * packages Thunar can tell without running it: see
+ * https://uapi-group.org/specifications/specs/elf_dlopen_metadata/. */
+#ifdef __ELF__
+#define THUNAR_DLOPEN_NOTE(feature, description, soname)                                \
+static const struct                                                                     \
+{                                                                                       \
+  guint32 namesz, descsz, type;                                                         \
+  gchar   name[4];                                                                      \
+  gchar   desc[(sizeof (THUNAR_DLOPEN_JSON (feature, description, soname)) + 3) / 4 * 4]; \
+} dlopen_note __attribute__ ((used, section (".note.dlopen"), aligned (4)))             \
+  = { 4, sizeof (THUNAR_DLOPEN_JSON (feature, description, soname)), 0x407c0c0a, "FDO", \
+      THUNAR_DLOPEN_JSON (feature, description, soname) };
+#define THUNAR_DLOPEN_JSON(feature, description, soname)                                \
+  "[{\"feature\":\"" feature "\",\"description\":\"" description "\","                   \
+  "\"priority\":\"recommended\",\"soname\":[\"" soname "\"]}]"
+#else
+#define THUNAR_DLOPEN_NOTE(feature, description, soname)
+#endif
+
 /* support for the THUNAR_TREE_VIEW_MODEL */
 #define THUNAR_WARN_VOID_RETURN(expr)     \
 if (expr) {                               \
