@@ -28,6 +28,8 @@
 #include "thunarx/thunarx-provider-plugin.h"
 
 #include <gdk/gdk.h>
+#include <glob.h>
+#include <string.h>
 
 
 
@@ -161,24 +163,27 @@ thunarx_provider_factory_add (ThunarxProviderFactory *factory,
 static void
 thunarx_provider_factory_create_modules (ThunarxProviderFactory *factory)
 {
-  ThunarxProviderModule *module;
-  const gchar           *name;
-  GList                 *lp;
-  GDir                  *dp;
-  gchar                 *dirs_string = NULL;
-  gchar                **dirs;
+  const gchar *name;
+  const gchar *dirs = NULL;
+  gchar       *path;
+  GList       *lp;
+  GDir        *dp;
+  glob_t       found;
 
   if (g_strcmp0 (THUNARX_ENABLE_CUSTOM_DIRS, "TRUE") == 0)
-    dirs_string = (gchar *) g_getenv ("THUNARX_DIRS");
+    dirs = g_getenv ("THUNARX_DIRS");
 
-  if (dirs_string == NULL)
-    dirs_string = THUNARX_DIRECTORY;
+  if (dirs == NULL)
+    dirs = THUNARX_DIRECTORY;
 
-  dirs = g_strsplit (dirs_string, G_SEARCHPATH_SEPARATOR_S, 0);
+  /* a list of directories, each of which can have `*' for a component: then
+   * it is the directory of every package */
+  if (glob (dirs, GLOB_PATHS, NULL, &found) != 0)
+    return;
 
-  for (int i = 0; dirs[i] != NULL; i++)
+  for (gsize i = 0; i < found.gl_pathc; i++)
     {
-      dp = g_dir_open (dirs[i], 0, NULL);
+      dp = g_dir_open (found.gl_pathv[i], 0, NULL);
 
       if (G_LIKELY (dp != NULL))
         {
@@ -188,24 +193,18 @@ thunarx_provider_factory_create_modules (ThunarxProviderFactory *factory)
               /* check if this is a valid plugin file */
               if (g_str_has_suffix (name, "." G_MODULE_SUFFIX))
                 {
-                  gboolean module_already_loaded = FALSE;
-
                   /* check if we already have that module */
                   for (lp = thunarx_provider_modules; lp != NULL; lp = lp->next)
-                    {
-                      if (g_str_equal (G_TYPE_MODULE (lp->data)->name, name))
-                        {
-                          module_already_loaded = TRUE;
-                          break;
-                        }
-                    }
+                    if (g_str_equal (strrchr (G_TYPE_MODULE (lp->data)->name, G_DIR_SEPARATOR) + 1, name))
+                      break;
 
-                  if (G_UNLIKELY (module_already_loaded == TRUE))
+                  if (G_UNLIKELY (lp != NULL))
                     continue;
 
                   /* allocate the new module and add it to our lists */
-                  module = thunarx_provider_module_new (name);
-                  thunarx_provider_modules = g_list_prepend (thunarx_provider_modules, module);
+                  path = g_build_filename (found.gl_pathv[i], name, NULL);
+                  thunarx_provider_modules = g_list_prepend (thunarx_provider_modules, thunarx_provider_module_new (path));
+                  g_free (path);
                 }
             }
 
@@ -213,7 +212,7 @@ thunarx_provider_factory_create_modules (ThunarxProviderFactory *factory)
         }
     }
 
-  g_strfreev (dirs);
+  globfree (&found);
 }
 
 

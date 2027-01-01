@@ -180,58 +180,35 @@ static gboolean
 thunarx_provider_module_load (GTypeModule *type_module)
 {
   ThunarxProviderModule *module = THUNARX_PROVIDER_MODULE (type_module);
-  gchar                 *path;
-  gchar                 *dirs_string = NULL;
-  gchar                **dirs;
-  gboolean               found;
 
-  if (g_strcmp0 (THUNARX_ENABLE_CUSTOM_DIRS, "TRUE") == 0)
-    dirs_string = (gchar *) g_getenv ("THUNARX_DIRS");
+  /* load the module using the runtime link editor */
+  module->library = g_module_open (type_module->name, G_MODULE_BIND_LAZY | G_MODULE_BIND_LOCAL);
 
-  if (dirs_string == NULL)
-    dirs_string = THUNARX_DIRECTORY;
-
-  dirs = g_strsplit (dirs_string, G_SEARCHPATH_SEPARATOR_S, 0);
-
-  found = FALSE;
-
-  for (int i = 0; !found && dirs[i] != NULL; i++)
+  /* check if the load operation was successfull */
+  if (G_UNLIKELY (module->library == NULL))
     {
-      /* load the module using the runtime link editor */
-      path = g_build_filename (dirs[i], type_module->name, NULL);
-
-      module->library = g_module_open (path, G_MODULE_BIND_LAZY | G_MODULE_BIND_LOCAL);
-
-      /* check if the load operation was successfull */
-      if (G_UNLIKELY (module->library == NULL))
-        {
-          g_printerr ("Thunar :Failed to load plugin file `%s': %s\n", path, g_module_error ());
-          continue;
-        }
-
-      /* verify that all required public symbols are present in the plugin's symbol table */
-      if (!g_module_symbol (module->library, "thunar_extension_shutdown", (gpointer) &module->shutdown)
-          || !g_module_symbol (module->library, "thunar_extension_initialize", (gpointer) &module->initialize)
-          || !g_module_symbol (module->library, "thunar_extension_list_types", (gpointer) &module->list_types))
-        {
-          g_printerr ("Thunar :Plugin `%s' lacks required symbols.\n", path);
-          g_module_close (module->library);
-          continue;
-        }
-
-      g_free (path);
-
-      /* initialize the plugin */
-      (*module->initialize) (module);
-
-      /* ensure that the module will never be unloaded if it requests to be kept in memory */
-      if (G_UNLIKELY (module->resident))
-        g_module_make_resident (module->library);
-
-      found = TRUE;
+      g_printerr ("Thunar :Failed to load plugin file `%s': %s\n", type_module->name, g_module_error ());
+      return FALSE;
     }
-  g_strfreev (dirs);
-  return found;
+
+  /* verify that all required public symbols are present in the plugin's symbol table */
+  if (!g_module_symbol (module->library, "thunar_extension_shutdown", (gpointer) &module->shutdown)
+      || !g_module_symbol (module->library, "thunar_extension_initialize", (gpointer) &module->initialize)
+      || !g_module_symbol (module->library, "thunar_extension_list_types", (gpointer) &module->list_types))
+    {
+      g_printerr ("Thunar :Plugin `%s' lacks required symbols.\n", type_module->name);
+      g_module_close (module->library);
+      return FALSE;
+    }
+
+  /* initialize the plugin */
+  (*module->initialize) (module);
+
+  /* ensure that the module will never be unloaded if it requests to be kept in memory */
+  if (G_UNLIKELY (module->resident))
+    g_module_make_resident (module->library);
+
+  return TRUE;
 }
 
 
@@ -281,7 +258,7 @@ thunarx_provider_module_set_resident (ThunarxProviderPlugin *plugin,
 
 /**
  * thunarx_provider_module_new:
- * @filename : the name of the library file.
+ * @filename : the path of the library file.
  *
  * Allocates a new #ThunarxProviderModule for @filename.
  *
