@@ -56,6 +56,7 @@
 #include "thunar/thunar-gtk-extensions.h"
 #include "thunar/thunar-io-jobs.h"
 #include "thunar/thunar-job-operation-history.h"
+#include "thunar/thunar-preferences-dialog.h"
 #include "thunar/thunar-preferences.h"
 #include "thunar/thunar-private.h"
 #include "thunar/thunar-progress-dialog.h"
@@ -98,6 +99,7 @@ static const GOptionEntry option_entries[] =
   { "window", 'w', 0, G_OPTION_ARG_NONE, NULL, N_ ("Force open in a new window"), NULL, },
   { "daemon", 0, 0, G_OPTION_ARG_NONE, NULL, N_ ("Run in daemon mode"), NULL, },
   { "sm-client-id", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING, &opt_sm_client_id, NULL, NULL, },
+  { "settings", 0, 0, G_OPTION_ARG_NONE, NULL, N_ ("Open the preferences dialog"), NULL, },
   { "quit", 'q', 0, G_OPTION_ARG_NONE, NULL, N_ ("Quit a running Thunar instance"), NULL, },
   { "version", 'V', 0, G_OPTION_ARG_NONE, &opt_version, N_ ("Print version information and exit"), NULL, },
   { G_OPTION_REMAINING, 0, 0, G_OPTION_ARG_FILENAME_ARRAY, NULL, NULL, NULL, },
@@ -555,6 +557,7 @@ thunar_application_command_line (GApplication            *gapp,
   gboolean           bulk_rename = FALSE;
   gboolean           daemon = FALSE;
   gboolean           quit = FALSE;
+  gboolean           settings = FALSE;
   GStrv              filenames = NULL;
   const char        *cwd = g_application_command_line_get_cwd (command_line);
   GVariantDict      *options_dict = g_application_command_line_get_options_dict (command_line);
@@ -568,6 +571,7 @@ thunar_application_command_line (GApplication            *gapp,
   g_variant_dict_lookup (options_dict, "bulk-rename", "b", &bulk_rename);
   g_variant_dict_lookup (options_dict, "window", "b", &application->force_new_window);
   g_variant_dict_lookup (options_dict, "quit", "b", &quit);
+  g_variant_dict_lookup (options_dict, "settings", "b", &settings);
   g_variant_dict_lookup (options_dict, "daemon", "b", &daemon);
   g_variant_dict_lookup (options_dict, G_OPTION_REMAINING, "^aay", &filenames);
 
@@ -583,6 +587,16 @@ thunar_application_command_line (GApplication            *gapp,
   if (G_UNLIKELY (daemon))
     {
       thunar_application_set_daemon (application, TRUE);
+      goto out;
+    }
+
+  /* check if we should open the preferences dialog */
+  if (G_UNLIKELY (settings))
+    {
+      GtkWidget *dialog = thunar_preferences_dialog_new (NULL);
+
+      gtk_widget_show (dialog);
+      thunar_application_take_window (application, GTK_WINDOW (dialog));
       goto out;
     }
 

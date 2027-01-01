@@ -15,9 +15,6 @@ AM_CPPFLAGS =								\
 	-DG_UDEV_API_IS_SUBJECT_TO_CHANGE				\
 	$(PLATFORM_CPPFLAGS)
 
-bin_SCRIPTS =								\
-	thunar-settings
-
 bin_PROGRAMS =								\
 	thunar
 
@@ -345,7 +342,6 @@ EXTRA_DIST =								\
 	thunar-dbus-service-infos.xml			\
 	thunar-marshal.list						\
 	thunar-thumbnail-frame.png				\
-	thunar-settings							\
 	thunar.gresource.xml					\
 	$(desktop_in_files)
 
